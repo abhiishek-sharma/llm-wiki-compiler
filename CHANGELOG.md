@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Ingest
 
-- `llmwiki ingest <url>` reads a page that is not UTF-8 in the encoding its `Content-Type` header or `<meta>` tag declares. Such pages (Shift_JIS, GBK, windows-1251 and similar) were refused as binary or saved with replacement characters.
+- `llmwiki ingest <url>` reads a page that is not UTF-8 in the encoding its byte-order mark, `Content-Type` header or `<meta>` tag declares. Such pages (Shift_JIS, GBK, windows-1251 and similar) were refused as binary or saved with replacement characters.
 - Add `llmwiki ingest --pdf-reader docling`: read a local PDF with [Docling](https://github.com/docling-project/docling), if you have installed it, so its tables keep their rows and columns. Page numbers of citations still work. The built-in reader stays the default, and nothing new is installed with llmwiki.
 - Put words back together when a PDF splits them with a hyphen at a line end, so "inter-" / "national" is saved, searched and quoted as "international". Ingest a PDF again to update text saved earlier, then compile, because line numbers change.
 - Add `wiki.getSourceOriginal(id)` to the SDK: read the original file kept for a source, checked against its SHA-256.

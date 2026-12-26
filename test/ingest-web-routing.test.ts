@@ -107,7 +107,8 @@ describe("web ingestion keeps HTML on the HTML path and rejects unreadable bodie
   });
 
   it("rejects a body labelled as HTML that is not valid UTF-8 text", async () => {
-    const invalidUtf8 = Buffer.from(Array.from({ length: 64 }, (_, i) => (i % 2 ? 0xff : 0xfe)));
+    // Not 0xfe 0xff: that is a UTF-16 byte-order mark.
+    const invalidUtf8 = Buffer.from(Array.from({ length: 64 }, (_, i) => (i % 2 ? 0xff : 0xfd)));
     const url = await serveOne({ headers: { "content-type": "text/html" }, body: invalidUtf8 });
     await expect(ingestWeb(url)).rejects.toThrow(/Binary response/);
   });
@@ -141,6 +142,37 @@ describe("web ingestion reads HTML in the encoding the response declares", () =>
     const result = await ingestWeb(await serveOne({ headers: { "content-type": contentType }, body }));
     expect(result.content).toContain(expected);
     expect(result.meta.retrieval.contentType).toBe("text/html");
+  });
+
+  const REAL_META = '<meta charset="windows-1251">';
+  it.each([
+    ["in a comment", `<!-- <meta charset="windows-1252"> -->${REAL_META}`],
+    ["in another meta tag's content", `<meta name="description" content="About charset=windows-1252">${REAL_META}`],
+    ["in another tag's attribute", `<link title='<meta charset="windows-1252">'>${REAL_META}`],
+    ["of an unknown encoding", `<meta charset="no-such-charset">${REAL_META}`],
+    ["of UTF-16, which the tag itself rules out", `<meta charset="utf-16">${REAL_META}`],
+  ])("skips a charset %s", async (_where, meta) => {
+    const url = await serveOne({ headers: { "content-type": "text/html" }, body: articleWith(RUSSIAN, meta) });
+    expect((await ingestWeb(url)).content).toContain("Привет, мир");
+  });
+
+  it("falls through to the meta tag when the header names an unusable encoding", async () => {
+    for (const charset of ["no-such-charset", "utf-16"]) {
+      const headers = { "content-type": `text/html; charset=${charset}` };
+      const url = await serveOne({ headers, body: articleWith(RUSSIAN, REAL_META) });
+      expect((await ingestWeb(url)).content).toContain("Привет, мир");
+    }
+  });
+
+  it("reads UTF-16 in the order of its byte-order mark, and refuses it when the order is unknown", async () => {
+    const headers = { "content-type": "text/html; charset=utf-16" };
+    const littleEndian = Buffer.from(`\uFEFF${ARTICLE_HTML.replace("This article", "日本語の記事 This article")}`, "utf16le");
+    const bigEndian = Buffer.from(littleEndian).swap16();
+    for (const body of [littleEndian, bigEndian]) {
+      expect((await ingestWeb(await serveOne({ headers, body }))).content).toContain("日本語の記事");
+    }
+    const unmarked = await serveOne({ headers, body: bigEndian.subarray(2) });
+    await expect(ingestWeb(unmarked)).rejects.toThrow(/Binary response/);
   });
 
   it("keeps valid UTF-8 whatever its label, and falls back to UTF-8 for an unknown one", async () => {
