@@ -7,12 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Providers
+
+- `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS` now apply only to the `openai` provider. Before, `atlara`, `atlascloud`, `copilot`, `hopscotch`, `minimax`, `morse`, `nodecode`, `orcarouter`, `runcrate` and `ollama` inherited these settings from the OpenAI client, so the organization, project and custom headers could reach those services, and an `Authorization` line in `OPENAI_CUSTOM_HEADERS` replaced the provider's own key. `OPENAI_ADMIN_KEY` is now also turned off for them as a precaution; chat and embedding requests did not send it. If you relied on `OPENAI_CUSTOM_HEADERS` to add headers for one of these providers, such as for a proxy in front of Ollama, those headers are no longer sent. A key or endpoint made only of whitespace is now refused when the provider is created.
+- With `morse` or `nodecode` and no `LLMWIKI_MODEL`, the CLI now warns once per process, unless output is quiet, that the default is an uncensored or abliterated model and names it. The SDK and MCP server do not warn, so pin the model there. The defaults are unchanged. Set `LLMWIKI_MODEL` explicitly; a future release will require it.
+- The provider docs now state, in each vendor's own terms, how listed gateways route requests and keep content. Atlara users should turn off its shared compute network before sending private sources. Morse links no longer carry a source parameter.
+
+### Review
+
+- `review show` now prints a "Conflicts with other knowledge" section when a proposal's `contradictedBy` names other pages. It names the disputed live concept page, or the concept page the approval would replace, and shows the exact cited source text on both sides. The proposal's own spans say whether their source still matches the hash recorded with the proposal; a live page's spans are never called verified. It makes no model call and changes no page, and it does not say which claim is correct. It shows only conflicts the proposal declares, in either ingest order. Only the section's own values are escaped for the terminal; the rest of the command prints as before. A cited source that is a named pipe no longer hangs `eval --candidates` or this view. `review list` marks proposals that name a conflict, and `review approve` prints `Still live and disputed: <slug>` for disputed concept pages that remain live (`Still on disk but orphaned` for an orphaned page). Connector and imported bodies are not interpreted. `review show` and `review list` also say when a proposal's page changed since it was staged, or was edited since an earlier proposal.
+
+- A compile that fails partway no longer loses pending proposals. A live compile used to remove a page's pending proposal while it was still generating pages, so a later failure, such as a model error, left neither the proposal nor its replacement. It now removes a proposal only after the page that replaces it is written.
+
 ### Query and links
+
+- `query` now applies its page limit when the model picks the pages, so a provider that ignores the tool schema can no longer load dozens of pages for one question ([#353](https://github.com/atomicstrata/llm-wiki-compiler/issues/353)). Thanks to Abhishek Sharma ([#362](https://github.com/atomicstrata/llm-wiki-compiler/pull/362)). The page-selection request also states the limit in its tool description, an idea from BalderSKY ([#360](https://github.com/atomicstrata/llm-wiki-compiler/pull/360)).
+
+- Add an adjustable query page limit. `llmwiki query` reads at most 5 pages by default. `--pages <n>`, `LLMWIKI_QUERY_PAGE_LIMIT` or the SDK `pageLimit` option sets another limit from 1 to 50; anything else is refused. The flag or option wins over the setting. Above 5, the excerpt and candidate pools grow with the limit, so retrieval can supply that many pages; at 5 or below they are unchanged. `search` and MCP `search_pages` are unaffected. A query warns when the model picked more pages than were read, and when the limit is above 5: each extra page is sent to the model as input, so a question can cost more and get closer to the model's context limit.
+
+- `llmwiki context` and the MCP `get_context_pack` tool fall back to a looser match on the prompt's content terms when strict search, exact slug or title, and semantic retrieval find no page, instead of returning an empty pack. This matters mostly in projects without usable embeddings. The fallback drops common English function words and punctuation (only in this fallback, not in strict search), weights rarer terms higher, and returns pages holding at least two distinct terms (one if the prompt has only one). Such a pack carries a new `partial-match` warning code and scores below any strict match; with line-range citations and no `--include-sources` it also suggests `--include-sources` (MCP: `includeSources`). A question using words the wiki lacks can still return nothing, and an unrelated question can occasionally return a flagged page. Packs found by strict, exact or semantic signals are unchanged, and `--include-sources` stays opt-in. Warning codes can be added within `v1`: a strict parser of `warnings[].code` must accept `partial-match`.
 
 - Qualified wikilinks `[[concepts/<slug>]]` and `[[queries/<slug>]]` resolve to exactly that page in answer citations, review approval, link repair, lint and the viewer. A bare `[[slug]]` still prefers the concept page. SDK `resolveBareSlug` now resolves a slug containing `/` only as an explicit `concepts/` or `queries/` identity.
 
+### Ingest
+
+- `llmwiki ingest <url>` reads a page that is not UTF-8 in the encoding its `Content-Type` header or `<meta>` tag declares. Such pages (Shift_JIS, GBK, windows-1251 and similar) were refused as binary or saved with replacement characters.
+- Add `llmwiki ingest --pdf-reader docling`: read a local PDF with [Docling](https://github.com/docling-project/docling), if you have installed it, so its tables keep their rows and columns. Page numbers of citations still work. The built-in reader stays the default, and nothing new is installed with llmwiki.
+- Put words back together when a PDF splits them with a hyphen at a line end, so "inter-" / "national" is saved, searched and quoted as "international". Ingest a PDF again to update text saved earlier, then compile, because line numbers change.
+- Add `wiki.getSourceOriginal(id)` to the SDK: read the original file kept for a source, checked against its SHA-256.
+- `llmwiki ingest` reads local spreadsheets (`.xlsx` and `.xlsm`), also through the SDK, `quickstart` and the MCP `ingest_source` tool. Each visible sheet becomes a table, or a list if its cells are widely scattered, with cell addresses, formatted values and formulas. It reads the file directly, with no model call, network access, macros or calculation: a formula shows the result last saved in the workbook, or says that none was saved. Hidden sheets, rows and columns, charts, images and comments are left out and named in the saved source and in a warning. `saxes`, already installed through `jsdom`, is now a direct dependency.
+- Add `llmwiki ingest --keep-original`: keep an exact copy of a local file under `originals/`, named by its SHA-256 and recorded in the saved source. Earlier versions stay when the file changes, and removing the source removes its copies.
+
+### Compile
+
+- Let an SDK host set the times that are recorded, so that a second attempt from the same files sends the model the same requests: `ingestedAt` on `ingest` and `ingestText`, and `compiledAt` on `compile` and `runCompilerOperation`. A time in any other form than `Date.toISOString()` writes is refused. The new `SDK_FEATURES` export says whether a version supports an option. Without these options nothing changes.
+- Add `llmwiki compile --dry-run` and SDK `compileDryRun()`: the next compile's plan as JSON with no model call, no credentials and no page, state, candidate or run-store write.
+- Add `llmwiki compile --rebuild-source <ids...>` and SDK `rebuildSources`: extract named unchanged sources again without a stored snapshot. The request is additive and is bound to a batch run's identity.
+- Add `llmwiki compile --max-concepts <n>` (1–20) and SDK `maxConceptsPerSource`: an explicit per-source budget stated in the prompt and schema, enforced before page generation, and recorded as a prompt modifier. Omitting it changes nothing.
+- Add an optional dedicated extraction route (`LLMWIKI_EXTRACTION_MODEL`, `LLMWIKI_EXTRACTION_BASE_URL`, `LLMWIKI_EXTRACTION_API_KEY`, all three or none). Only concept extraction uses it; page writing and embeddings keep their own provider and keys, and the extraction request does not inherit SDK custom headers, admin key, organization or project settings, or `LLMWIKI_OPENAI_EXTRA_BODY`. A partial set fails before any request. The endpoint receives the concept schema as a non-strict JSON `response_format`, and llmwiki validates the reply locally; a refused, truncated or schema-invalid reply fails without retry or fallback. The extraction reuse fingerprint covers the route's model and base URL, never the key, and the active concept budget. With none set, behavior is unchanged.
+
 ### Viewer
 
+- A source ingested with `--keep-original` now links to its original file. A PDF
+  opens at the cited page; other files are downloaded. Only a viewer bound to
+  this computer offers it.
+- Citation chips on concept, query and index pages are now links that open the
+  source text at the cited lines, as they already were on typed pages. Chips for
+  sources in subfolders are links too.
+- Opening the cited lines of a source that came from a PDF now also names the
+  page of the PDF they came from. It works for PDFs already ingested, unless
+  the text was cut off or its page lines were changed.
+- Opening the cited lines of a spreadsheet names the sheet and rows they came
+  from.
 - The viewer's four themes, their fonts and the theme selector now come from
   the `@atomicstrata/themes` package (pinned to 0.3.0, MIT-licensed), copied
   into the served assets at build time. Saved theme choices, the default theme
@@ -29,13 +75,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Pages excluded from context (`includeInContext: false`) no longer appear as graph nodes, bridges or edges in `llmwiki context` results. The viewer graph is unchanged.
 
-### Ingest
+### Fixed
 
-- `llmwiki ingest <url>` reads a page that is not UTF-8 in the encoding its `Content-Type` header or `<meta>` tag declares. Such pages (Shift_JIS, GBK, windows-1251 and similar) were refused as binary or saved with replacement characters.
+- **Review proposals no longer overwrite a page edited after staging.** A proposal from `compile --review` (or held by review policy), from `import --okf`, or staged through the SDK or a connector now records the exact live page it was generated against, or that none existed. `review approve` and `review approve-batch` refuse, keeping the page and the proposal, when the page was edited, replaced, deleted or created afterwards. Approving a proposal whose page is unchanged works as before, and proposals staged by an earlier release record no page and are approved as before. Links the tool itself adds to a page do not make a pending proposal stale, and an approval interrupted after its page was written can be retried while the page is exactly what it wrote. `wiki.promoteStagedPage` in the SDK now checks the same recorded page. A plain `compile` that regenerates a page with a stale pending proposal holds the new page for review instead of writing it over the edit, and keeps holding it, through any later regeneration, until the proposal is approved or rejected. `compile --review` re-proposes a stale compile proposal; import, connector and SDK proposals are recovered by rejecting and re-staging (see the review docs). The project lock does not stop an editor, so the check and the write are not atomic.
+- A source saved while its extraction was running is no longer lost. `compile` and `compile --review` now record the hash of the text that was extracted, instead of using a later disk hash. The next compile therefore sees the edit as a change and recompiles it. Before, the new hash was recorded against content built from the old text, and the source was skipped as unchanged. A source deleted during extraction in a live compile now compiles from the text that was read, and the next compile treats it as deleted, instead of failing the run with a file-not-found error. A compile that stages proposals (`--review`, a review policy that holds pages, or a page held because of an unresolved edit) still stops with that error and stages no proposal for that source, because review does not persist source state and the next run could not see the deletion.
 
-### Compile
+### Sources
 
-- Add an optional dedicated extraction route (`LLMWIKI_EXTRACTION_MODEL`, `LLMWIKI_EXTRACTION_BASE_URL`, `LLMWIKI_EXTRACTION_API_KEY`, all three or none). Only concept extraction uses it; page writing and embeddings keep their own provider and keys, and the extraction request does not inherit SDK custom headers, admin key, organization or project settings, or `LLMWIKI_OPENAI_EXTRA_BODY`. A partial set fails before any request. The endpoint receives the concept schema as a non-strict JSON `response_format`, and llmwiki validates the reply locally; a refused, truncated or schema-invalid reply fails without retry or fallback. The extraction reuse fingerprint covers the route's model and base URL, never the key. With none set, behavior is unchanged.
+- Add `llmwiki attest` and SDK `wiki.attestPageSources`: record that an authored page was checked against the exact current versions of its sources. Status, refresh, export, lint and the viewer report attested pages as stale when a source changes, and attestations survive compile (classic and batch) and review writes. Attesting never advances compiler progress, and compile never overwrites an attested page. Removing an attested source keeps the attestation: the page reads stale and its slug stays protected from later compiles.
+- `WikiCore` and `Wiki` gain three more members, `compileDryRun`, `attestPageSources` and `getSourceOriginal`, beyond the earlier `compileReport`, `scale` and `catalog`. A caller that constructs a complete `WikiCore` or `Wiki` itself (a hand-written mock) or implements either interface must add the six members to type-check; callers that receive the object from `createWikiCore` or `createWiki` are unaffected. `attest` is now a reserved top-level verb.
 
 ## [1.7.0] - 2026-12-22
 
