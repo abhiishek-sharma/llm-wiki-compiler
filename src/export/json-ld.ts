@@ -10,6 +10,7 @@
  */
 
 import { graphIdsFor, type GraphIds } from "./graph-ids.js";
+import { qualifiedPageId } from "../utils/page-id.js";
 import type { ExportPage } from "./types.js";
 
 /** Base URL used for page IRIs when no external URL is configured. */
@@ -61,7 +62,9 @@ function pageToJsonLd(page: ExportPage, ids: GraphIds): Record<string, unknown> 
  * @returns Pretty-printed JSON-LD string.
  */
 export function buildJsonLd(pages: ExportPage[]): string {
-  const ids = graphIdsFor(pages);
+  const ids = graphIdsFor(pages, ({ pageDirectory, slug }, isShadowed) =>
+    isShadowed ? qualifiedPageId(pageDirectory, slug) : slug,
+  );
   const doc = {
     "@context": "https://schema.org",
     "@graph": pages.map((page) => pageToJsonLd(page, ids)),

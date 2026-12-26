@@ -40,16 +40,39 @@ function readJsonLd(pages: ExportPage[]): { nodes: string[]; targets: string[] }
   return { nodes: graph.map(bare).sort(), targets: (overview?.mentions ?? []).map(bare).sort() };
 }
 
-const FORMATS = [["GraphML", readGraphml], ["JSON-LD", readJsonLd]] as const;
+const FORMATS = [["GraphML", readGraphml, "queries:retrieval"], ["JSON-LD", readJsonLd, "queries/retrieval"]] as const;
 
-describe.each(FORMATS)("%s graph links", (_format, read) => {
+describe.each(FORMATS)("%s graph links", (_format, read, queryId) => {
   it.each([
-    ["a qualified concept", "[[concepts/retrieval]]", ["retrieval"]],
-    ["a qualified query", "[[queries/retrieval]]", ["queries/retrieval"]],
-    ["a bare slug shared by both", "[[Retrieval]]", ["retrieval"]],
-    ["a declared alias", "[[Lookup Step]]", ["retrieval"]],
-    ["one page under two spellings", "[[Retrieval]] and [[concepts/retrieval]]", ["retrieval"]],
-  ])("connects %s", async (_case, body, targets) => {
-    expect(read(await exportPagesFor(body))).toEqual({ nodes: ["overview", "queries/retrieval", "retrieval"], targets });
+    ["a qualified concept", "[[concepts/retrieval]]", "retrieval"],
+    ["a qualified query", "[[queries/retrieval]]", queryId],
+    ["a piped query", "[[queries/retrieval|the saved answer]]", queryId],
+    ["a bare slug shared by both", "[[Retrieval]]", "retrieval"],
+    ["a declared alias", "[[Lookup Step]]", "retrieval"],
+    ["one page under two spellings", "[[Retrieval]] and [[concepts/retrieval]]", "retrieval"],
+  ])("connects %s", async (_case, body, target) => {
+    const nodes = ["overview", queryId, "retrieval"];
+    expect(read(await exportPagesFor(body))).toEqual({ nodes, targets: [target] });
+  });
+});
+
+describe("GraphML ids", () => {
+  it("has no edge for a link to a missing page", async () => {
+    expect(readGraphml(await exportPagesFor("[[No Such Page]] and [[queries/no-such-page]]")).targets).toEqual([]);
+  });
+
+  it("are distinct NMTOKENs, and every edge joins two nodes", async () => {
+    const [template] = await exportPagesFor("");
+    const slugs = ["retrieval", "field notes", "c#", "a:b", "知识-図", "queries:retrieval"];
+    const pages = (["concepts", "queries"] as const).flatMap((pageDirectory) =>
+      slugs.map((slug) => ({ ...template, pageDirectory, slug, links: ["retrieval", ...slugs.map((name) => `queries/${name}`)] })),
+    );
+    const xml = buildGraphml(pages);
+    const nodes = Array.from(xml.matchAll(/<node id="([^"]*)"/g), (match) => match[1]);
+    const ends = Array.from(xml.matchAll(/<edge source="([^"]*)" target="([^"]*)"/g), (match) => [match[1], match[2]]).flat();
+    expect(new Set(nodes).size).toBe(pages.length);
+    expect(nodes.filter((id) => !/^[-.:\p{L}\p{N}]+$/u.test(id))).toEqual([]);
+    expect(ends).not.toEqual([]);
+    expect(ends.filter((id) => !nodes.includes(id))).toEqual([]);
   });
 });
